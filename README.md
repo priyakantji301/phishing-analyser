@@ -112,12 +112,3 @@ The parser only extracts facts. The checks only judge them. The CLI, web app and
 - Only `<a>` links are checked. Bare URLs, image links and QR codes are not.
 - No automated tests yet, and no login, rate limiting or HTTPS, so run it locally.
 
-## Roadmap
-
-- [x] Parser, authentication, URL, attachment and wording checks
-- [x] Scoring with explainable verdict
-- [x] Web interface and JSON API
-- [ ] Unit tests
-- [ ] VirusTotal hash lookup and domain age (WHOIS)
-- [ ] Detect real file type from file contents
-- [ ] SIEM integration (Wazuh)
