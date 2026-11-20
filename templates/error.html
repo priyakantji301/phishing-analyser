@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} | Phishing Analyser{% endblock %}
+
+{% block nav %}
+<a class="pill pill-sm" href="/">Back to upload</a>
+{% endblock %}
+
+{% block content %}
+<section class="notice">
+  <p class="notice-code">({{ code }})</p>
+  <h1 class="display display-sm">{{ title }}</h1>
+  <p class="lede">{{ message }}</p>
+  <p class="note">{{ hint }}</p>
+</section>
+{% endblock %}

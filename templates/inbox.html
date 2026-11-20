@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Inbox scan | Phishing Analyser{% endblock %}
+
+{% block nav %}
+{% if connected %}
+<form class="inline" method="post" action="/gmail/sync" data-busy="Syncing...">
+  <button class="pill pill-line pill-sm" type="submit">Sync now</button>
+</form>
+{% endif %}
+<a class="pill pill-sm" href="/">Upload .eml</a>
+{% endblock %}
+
+{% block content %}
+{% if not connected %}
+
+<h1 class="display">Scan your<br>inbox.</h1>
+
+<div class="stage">
+  <div class="intake">
+    <p class="lede">Connect Gmail with read-only access. New emails are fetched automatically and run through the same checks as an uploaded file.</p>
+    {% if last_error %}<p class="banner" role="alert">{{ last_error }}</p>{% endif %}
+
+    {% if configured %}
+    <a class="pill" href="/gmail/connect">Connect Gmail</a>
+    {% else %}
+    <div class="setup">
+      <h2>One-time setup needed</h2>
+      <ol>
+        <li>Create a Google Cloud project and enable the Gmail API.</li>
+        <li>In Google Auth Platform: choose External, add your Gmail as a test user, and add the <code>gmail.readonly</code> scope.</li>
+        <li>Create an OAuth client of type Web application with the redirect URI <code>http://127.0.0.1:8000/gmail/callback</code>.</li>
+        <li>Save the downloaded file as <code>credentials/client_secret.json</code>, then reload this page.</li>
+      </ol>
+    </div>
+    {% endif %}
+    <p class="note">(open this app at http://127.0.0.1:8000, not localhost)</p>
+  </div>
+
+  <aside class="facts" aria-labelledby="facts-title">
+    <h2 id="facts-title">What this does</h2>
+    <dl>
+      <div><dt>Access</dt><dd>Read-only. The app cannot send, delete or change anything in your mailbox.</dd></div>
+      <div><dt>Stored</dt><dd>Sender, subject, date, Gmail labels, the verdict and the findings. Never the email body or attachments.</dd></div>
+      <div><dt>Where</dt><dd>On this computer only, in a local database file.</dd></div>
+      <div><dt>Stop</dt><dd>Disconnect revokes access with Google, deletes the saved login and erases every stored result.</dd></div>
+    </dl>
+  </aside>
+</div>
+
+{% else %}
+
+<div class="head">
+  <h1 class="display display-sm">Inbox scan</h1>
+  <div class="status">
+    <span class="dot" aria-hidden="true"></span>
+    <span><strong>{{ account or "Gmail account" }}</strong></span>
+    <span class="status-sub">Last sync {{ last_sync or "not yet" }} &middot; checks every {{ poll_seconds }}s</span>
+  </div>
+</div>
+
+{% if last_error %}<p class="banner" role="alert">{{ last_error }}</p>{% endif %}
+
+<div class="stats" id="inbox" data-total="{{ counts.total }}">
+  <a class="stat {{ 'active' if selected == 'High' }}" href="/gmail?verdict=high">
+    <span class="stat-n v-high">{{ counts.High }}</span><span class="stat-l">High risk</span>
+  </a>
+  <a class="stat {{ 'active' if selected == 'Medium' }}" href="/gmail?verdict=medium">
+    <span class="stat-n v-medium">{{ counts.Medium }}</span><span class="stat-l">Medium risk</span>
+  </a>
+  <a class="stat {{ 'active' if selected == 'Low' }}" href="/gmail?verdict=low">
+    <span class="stat-n v-low">{{ counts.Low }}</span><span class="stat-l">Low risk</span>
+  </a>
+  <a class="stat {{ 'active' if not selected }}" href="/gmail">
+    <span class="stat-n">{{ counts.total }}</span><span class="stat-l">All scanned</span>
+  </a>
+</div>
+
+{% if counts.high_in_inbox %}
+<p class="alert-line"><strong>{{ counts.high_in_inbox }}</strong> high-risk {{ 'email is' if counts.high_in_inbox == 1 else 'emails are' }} sitting outside Spam.</p>
+{% endif %}
+
+<section class="block">
+  <h2 class="sec-title">{{ (selected ~ ' risk') if selected else 'Recent emails' }}</h2>
+  {% if rows %}
+  <div class="msg-head" aria-hidden="true">
+    <span>Verdict</span><span>Sender and subject</span><span>Received</span><span>Gmail</span>
+  </div>
+  <ul class="msgs">
+    {% for m in rows %}
+    <li>
+      <a class="msg" href="/gmail/messages/{{ m.id }}">
+        <span class="msg-v"><span class="tag t-{{ m.verdict|lower }}">{{ m.verdict }}</span><span class="msg-s">{{ m.total }} pts</span></span>
+        <span class="msg-main">
+          <span class="msg-from">{{ m.name }}{% if m.addr and m.addr != m.name %} <span class="msg-addr">{{ m.addr }}</span>{% endif %}</span>
+          <span class="msg-subj">{{ m.subject }}</span>
+        </span>
+        <span class="msg-d">{{ m.when }}</span>
+        <span class="msg-g">{{ m.gmail }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="plain">Nothing here yet. The first sync runs right after connecting, or press Sync now.</p>
+  {% endif %}
+</section>
+
+<div class="danger">
+  <p class="danger-note">(disconnecting deletes the saved login and every stored result from this computer)</p>
+  <div class="danger-actions">
+    <form class="inline" method="post" action="/gmail/clear" data-confirm="Delete all stored scan results from this computer?">
+      <button class="pill pill-line pill-sm" type="submit">Clear results</button>
+    </form>
+    <form class="inline" method="post" action="/gmail/disconnect" data-confirm="Disconnect Gmail? Access is revoked with Google and ALL stored results are deleted from this computer.">
+      <button class="pill pill-sm" type="submit">Disconnect and erase</button>
+    </form>
+  </div>
+</div>
+
+{% endif %}
+<script src="/static/gmail.js" defer></script>
+{% endblock %}

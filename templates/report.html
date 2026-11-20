@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}{{ r.verdict }} risk | Phishing Analyser{% endblock %}
+
+{% macro sev(p) %}{{ 'sev-high' if p >= 20 else 'sev-mid' if p >= 10 else 'sev-low' if p > 0 else 'sev-info' }}{% endmacro %}
+
+{% block nav %}
+<button class="pill pill-line pill-sm" type="button" id="print">Print report</button>
+<a class="pill pill-sm" href="/">New analysis</a>
+{% endblock %}
+
+{% block content %}
+<section class="slab tone-{{ r.verdict|lower }}" aria-labelledby="verdict-title">
+  <div>
+    <h1 class="slab-title" id="verdict-title">{{ r.verdict }}<br>risk</h1>
+  </div>
+
+  <div class="slab-side">
+    <p class="slab-score">({{ r.total }} risk points)</p>
+    <dl class="meta">
+      <div><dt>Subject</dt><dd>{{ r["subject"] or "(no subject)" }}</dd></div>
+      <div><dt>From</dt><dd>{{ r["from"] or "(no sender)" }}</dd></div>
+    </dl>
+  </div>
+
+  <div class="meter" role="img" aria-label="Risk meter: {{ r.total }} points, {{ r.verdict }} risk">
+    <div class="zones">
+      <span class="z z-low {{ 'on' if r.verdict == 'Low' else '' }}"></span>
+      <span class="z z-med {{ 'on' if r.verdict == 'Medium' else '' }}"></span>
+      <span class="z z-high {{ 'on' if r.verdict == 'High' else '' }}"></span>
+    </div>
+    <span class="marker" style="--pos: {{ meter_pos }}%"></span>
+    <div class="ticks" aria-hidden="true">
+      <span>0</span><span style="left:30%">30</span><span style="left:70%">70</span><span class="end">100+</span>
+    </div>
+  </div>
+
+  {% if r.override_note %}
+  <p class="override">{{ r.override_note }}</p>
+  {% endif %}
+</section>
+
+<section class="block">
+  <h2 class="sec-title">Why this verdict</h2>
+  {% if r.top_reasons %}
+  <ul class="rows">
+    {% for f in r.top_reasons %}
+    <li class="row {{ sev(f.points) }}">
+      <span class="row-pts">+{{ f.points }}</span>
+      <span>{{ f.detail }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="plain">No suspicious findings. Nothing in this email looked unusual.</p>
+  {% endif %}
+</section>
+
+<section class="block">
+  <h2 class="sec-title">Findings by area</h2>
+  <div class="areas">
+    {% for name, sec in r.sections.items() %}
+    <details class="area" {% if sec.findings %}open{% endif %}>
+      <summary>
+        <span class="area-main">
+          <span class="area-name">{{ name }}</span>
+          <span class="area-note">{{ notes[name] }}</span>
+        </span>
+        <span class="area-score">
+          <span class="bar"><i style="width: {{ (sec.score / cap * 100) | int }}%"></i></span>
+          {{ sec.score }} of {{ cap }}
+        </span>
+      </summary>
+
+      {% if sec.findings %}
+      <ul class="findings">
+        {% for f in sec.findings %}
+        <li class="finding {{ sev(f.points) }}">
+          <span class="row-pts">{% if f.points > 0 %}+{{ f.points }}{% else %}Info{% endif %}</span>
+          <span class="txt {% if f.check == 'attachment_hash' %}mono{% endif %}">{{ f.detail }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if sec.raw > sec.score %}
+      <p class="capnote">(raw score {{ sec.raw }}, capped at {{ cap }} so one area cannot decide the verdict alone)</p>
+      {% endif %}
+      {% else %}
+      <p class="empty">Nothing suspicious found in this area.</p>
+      {% endif %}
+    </details>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

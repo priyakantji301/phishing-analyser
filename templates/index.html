@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block nav %}
+<a class="nav-link" href="#checks">What gets checked</a>
+<a class="pill pill-sm" href="#upload">Upload email</a>
+{% endblock %}
+
+{% block content %}
+<h1 class="display">Know before<br>you click.</h1>
+
+<div class="stage">
+  <div class="panel">
+    <div class="spec" role="img" aria-label="Example phishing email header with four warning signs highlighted">
+      <div class="spec-row">
+        <span class="spec-k">From</span>
+        <span class="spec-v">"PayPal Support" &lt;support@<mark>paypa1-secure.com</mark>&gt;</span>
+        <span class="spec-n">(lookalike domain)</span>
+      </div>
+      <div class="spec-row">
+        <span class="spec-k">Reply-To</span>
+        <span class="spec-v">helpdesk@<mark>gmail-claims.ru</mark></span>
+        <span class="spec-n">(replies go somewhere else)</span>
+      </div>
+      <div class="spec-row">
+        <span class="spec-k">Auth</span>
+        <span class="spec-v"><mark>spf=fail</mark>; dkim=none; <mark>dmarc=fail</mark></span>
+        <span class="spec-n">(sender not verified)</span>
+      </div>
+      <div class="spec-row">
+        <span class="spec-k">Link</span>
+        <span class="spec-v">"paypal.com" opens <mark>paypa1-secure.com/login</mark></span>
+        <span class="spec-n">(link text hides the real address)</span>
+      </div>
+    </div>
+    <p class="panel-cap">(sample email, for illustration)</p>
+  </div>
+
+  <div class="intake" id="upload">
+    <p class="lede">Upload a suspicious email as an .eml file. We read its headers, links and attachments, then return a verdict with the reasons behind it.</p>
+
+    <form id="upload-form" action="/analyze" method="post" enctype="multipart/form-data" novalidate>
+      <label class="drop" for="file" id="drop">
+        <span class="drop-ext" aria-hidden="true">.eml</span>
+        <input class="sr-only" type="file" id="file" name="file" accept=".eml" required>
+        <span class="drop-title" id="drop-title">Drop an .eml file here</span>
+        <span class="drop-sub" id="drop-sub">or click to choose one. Up to 5 MB.</span>
+      </label>
+      <p class="form-msg" id="form-msg" role="alert" aria-live="polite"></p>
+      <button class="pill" type="submit" id="submit">Analyse email</button>
+    </form>
+
+    <p class="note">(nothing is saved once the report is ready)</p>
+  </div>
+</div>
+
+<section class="checks" id="checks">
+  <h2 class="sec-title">What gets checked</h2>
+  <div class="check-grid">
+    <div class="check">
+      <h3>Sender</h3>
+      <p>SPF, DKIM and DMARC results, whether the From, Reply-To and Return-Path domains agree, and whether the display name imitates a brand.</p>
+    </div>
+    <div class="check">
+      <h3>Links</h3>
+      <p>Where each link really goes: mismatched link text, lookalike domains, raw IP addresses and URL shorteners.</p>
+    </div>
+    <div class="check">
+      <h3>Attachments</h3>
+      <p>Risky file types, disguised double extensions, and a SHA-256 fingerprint of each file.</p>
+    </div>
+    <div class="check">
+      <h3>Wording</h3>
+      <p>Pressure to act fast, threats, requests for credentials, and password boxes placed inside the email.</p>
+    </div>
+  </div>
+</section>
+{% endblock %}

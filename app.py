@@ -1,90 +1,104 @@
-from html import escape
+import asyncio
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from analyzer.parser import parse_eml_bytes
-from analyzer.scoring import analyze
+from analyzer.scoring import MAX_PER_CATEGORY, analyze
+from integrations.gmail_routes import router as gmail_router
+from integrations.gmail_sync import sync_loop
 
+BASE = Path(__file__).parent
 MAX_BYTES = 5 * 1024 * 1024  # 5 MB upload limit
-COLORS = {"High": "#c62828", "Medium": "#ef6c00", "Low": "#2e7d32"}
 
-app = FastAPI(title="Phishing Email Analyser")
-
-STYLE = """
-<style>
- body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px;color:#222}
- .box{border:1px solid #ddd;border-radius:8px;padding:12px 16px;margin:12px 0}
- li{margin:4px 0}
- .pts{color:#c62828}
- .info{color:#777}
-</style>
-"""
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(sync_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
-def page(body):
-    return (f"<!doctype html><html><head><meta charset='utf-8'>"
-            f"<title>Phishing Analyser</title>{STYLE}</head><body>{body}</body></html>")
+app = FastAPI(title="Phishing Email Analyser", docs_url=None, redoc_url=None,
+              openapi_url=None, lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+templates = Jinja2Templates(directory=BASE / "templates")
+
+SECTION_NOTES = {
+    "Authentication": "Did the sender prove who they are?",
+    "URLs": "Where do the links really go?",
+    "Attachments": "Is anything risky attached?",
+    "Content": "Does the wording pressure you?",
+}
+
+ERROR_HINTS = {
+    400: ("That file type isn't supported",
+          "Export the email as an .eml file from your mail app, then upload it again."),
+    404: ("Page not found",
+          "Check the address, or go back to the upload page."),
+    413: ("That file is too large",
+          "Emails over 5 MB aren't accepted. Remove large attachments or export a smaller email."),
+    422: ("We couldn't read that email",
+          "The file may be damaged or not a real email. Try exporting it again as .eml."),
+}
 
 
-def render_report(r):
-    color = COLORS[r["verdict"]]
-    out = [
-        f"<h2>Verdict: <span style='color:{color}'>{r['verdict']}</span> ({r['total']} points)</h2>",
-        f"<p><b>Subject:</b> {escape(str(r['subject']))}<br><b>From:</b> {escape(str(r['from']))}</p>",
-    ]
-    if r["override_note"]:
-        out.append(f"<p><i>{escape(r['override_note'])}</i></p>")
-
-    out.append("<div class='box'><b>Top reasons</b><ul>")
-    if not r["top_reasons"]:
-        out.append("<li class='info'>No suspicious findings.</li>")
-    for f in r["top_reasons"]:
-        out.append(f"<li>{escape(f['detail'])} <span class='pts'>+{f['points']}</span></li>")
-    out.append("</ul></div>")
-
-    for name, sec in r["sections"].items():
-        out.append(f"<div class='box'><b>{escape(name)}</b> ({sec['score']} points)<ul>")
-        if not sec["findings"]:
-            out.append("<li class='info'>Nothing found</li>")
-        for f in sec["findings"]:
-            cls = "pts" if f["points"] > 0 else "info"
-            out.append(f"<li class='{cls}'>{escape(f['detail'])} (+{f['points']})</li>")
-        out.append("</ul></div>")
-    return "".join(out)
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    title, hint = ERROR_HINTS.get(exc.status_code, ("Something went wrong", "Go back and try again."))
+    return templates.TemplateResponse(
+        request, "error.html",
+        {"title": title, "message": exc.detail, "hint": hint, "code": exc.status_code},
+        status_code=exc.status_code,
+    )
 
 
 async def run_analysis(file: UploadFile):
     if not (file.filename or "").lower().endswith(".eml"):
-        raise HTTPException(status_code=400, detail="Only .eml files are accepted")
+        raise HTTPException(status_code=400, detail="Only .eml files are accepted.")
     raw = await file.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
-        raise HTTPException(status_code=413, detail="File too large (max 5 MB)")
+        raise HTTPException(status_code=413, detail="The file is larger than 5 MB.")
     try:
         return analyze(parse_eml_bytes(raw))
     except Exception:
-        raise HTTPException(status_code=422, detail="Could not parse this email")
+        raise HTTPException(status_code=422, detail="The file could not be parsed as an email.")
 
 
 @app.get("/", response_class=HTMLResponse)
-def index():
-    return page("""
-<h1>Phishing Email Analyser</h1>
-<p>Upload a .eml file. It is analysed in memory and never saved.
-Links are never visited and attachments are never opened.</p>
-<form action="/analyze" method="post" enctype="multipart/form-data">
-  <input type="file" name="file" accept=".eml" required>
-  <button type="submit">Analyse</button>
-</form>
-""")
+def index(request: Request):
+    return templates.TemplateResponse(request, "index.html")
 
 
 @app.post("/analyze", response_class=HTMLResponse)
-async def analyze_page(file: UploadFile = File(...)):
+async def analyze_page(request: Request, file: UploadFile = File(...)):
     report = await run_analysis(file)
-    return page(render_report(report) + "<p><a href='/'>Analyse another email</a></p>")
+    return templates.TemplateResponse(
+        request, "report.html",
+        {
+            "r": report,
+            "meter_pos": max(2, min(report["total"], 98)),
+            "notes": SECTION_NOTES,
+            "cap": MAX_PER_CATEGORY,
+        },
+    )
 
 
 @app.post("/api/analyze")
 async def analyze_api(file: UploadFile = File(...)):
     return await run_analysis(file)
+
+
+app.state.templates = templates
+app.state.section_notes = SECTION_NOTES
+app.include_router(gmail_router)
