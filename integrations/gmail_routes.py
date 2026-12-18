@@ -76,6 +76,7 @@ def dashboard(request: Request, verdict: str = ""):
         "rows": rows,
         "selected": selected,
         "poll_seconds": gmail_sync.POLL_SECONDS,
+        "progress": gmail_sync.progress(),
     })
 
 
@@ -88,6 +89,7 @@ def status():
         "last_sync_at": store.get_meta("last_sync_at"),
         "last_error": store.get_meta("last_error"),
         "total": c["total"],
+        **gmail_sync.progress(),
         "counts": {k: c[k] for k in ("High", "Medium", "Low", "Error")},
     })
 
@@ -132,7 +134,7 @@ async def callback(request: Request, background: BackgroundTasks,
                             detail="Could not complete the Gmail sign-in. Check the setup and try again.")
     store.set_meta("account_email", email)
     store.set_meta("last_error", "")
-    background.add_task(gmail_sync.sync_once)
+    gmail_sync.start_background()
     resp = RedirectResponse("/gmail", status_code=303)
     resp.delete_cookie(STATE_COOKIE, path="/gmail")
     return resp
@@ -141,7 +143,7 @@ async def callback(request: Request, background: BackgroundTasks,
 @router.post("/sync")
 async def sync_now(request: Request):
     same_origin(request)
-    await asyncio.to_thread(gmail_sync.sync_once)
+    gmail_sync.start_background()
     return RedirectResponse("/gmail", status_code=303)
 
 

@@ -60,7 +60,11 @@
 
 {% if last_error %}<p class="banner" role="alert">{{ last_error }}</p>{% endif %}
 
-<div class="stats" id="inbox" data-total="{{ counts.total }}">
+{% if progress.syncing %}
+<p class="syncing" id="syncing" role="status"><span class="spin" aria-hidden="true"></span><span id="syncing-text">Syncing... {{ progress.done }} of {{ progress.todo or "?" }} emails checked</span></p>
+{% endif %}
+
+<div class="stats" id="inbox" data-total="{{ counts.total }}" data-syncing="{{ 1 if progress.syncing else 0 }}">
   <a class="stat {{ 'active' if selected == 'High' }}" href="/gmail?verdict=high">
     <span class="stat-n v-high">{{ counts.High }}</span><span class="stat-l">High risk</span>
   </a>

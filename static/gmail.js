@@ -12,11 +12,21 @@
 
   var root = document.getElementById("inbox");
   if (!root) return;
-  var seen = root.getAttribute("data-total");
+  var seenTotal = root.getAttribute("data-total");
+  var wasSyncing = root.getAttribute("data-syncing") === "1";
+
   setInterval(function () {
     fetch("/gmail/status", { headers: { Accept: "application/json" } })
       .then(function (r) { return r.json(); })
-      .then(function (s) { if (String(s.total) !== seen) window.location.reload(); })
+      .then(function (s) {
+        if (s.syncing !== wasSyncing) { window.location.reload(); return; }
+        if (s.syncing) {
+          var t = document.getElementById("syncing-text");
+          if (t) t.textContent = "Syncing... " + s.done + " of " + (s.todo || "?") + " emails checked";
+        } else if (String(s.total) !== seenTotal) {
+          window.location.reload();
+        }
+      })
       .catch(function () {});
-  }, 30000);
+  }, 2500);
 })();

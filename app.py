@@ -1,4 +1,5 @@
 import asyncio
+import os
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -11,13 +12,19 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from analyzer.parser import parse_eml_bytes
 from analyzer.scoring import MAX_PER_CATEGORY, analyze
 from integrations.gmail_routes import router as gmail_router
-from integrations.gmail_sync import sync_loop
+from integrations.gmail_sync import disconnect_and_wipe, sync_loop
 
 BASE = Path(__file__).parent
 MAX_BYTES = 5 * 1024 * 1024  # 5 MB upload limit
 
+KEEP_LOGIN = os.environ.get("GMAIL_KEEP_LOGIN") == "1"
+
+
 @asynccontextmanager
 async def lifespan(app):
+    # Session-only by default: start clean, and erase everything on shutdown.
+    if not KEEP_LOGIN:
+        await asyncio.to_thread(disconnect_and_wipe)
     task = asyncio.create_task(sync_loop())
     try:
         yield
@@ -25,6 +32,8 @@ async def lifespan(app):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+        if not KEEP_LOGIN:
+            await asyncio.to_thread(disconnect_and_wipe)
 
 
 app = FastAPI(title="Phishing Email Analyser", docs_url=None, redoc_url=None,

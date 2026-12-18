@@ -12,10 +12,16 @@ from integrations import gmail_auth, store
 log = logging.getLogger("gmail")
 
 POLL_SECONDS = int(os.environ.get("GMAIL_POLL_SECONDS", "120"))
-MAX_PER_LABEL = int(os.environ.get("GMAIL_MAX_PER_SYNC", "25"))
+MAX_PER_LABEL = int(os.environ.get("GMAIL_MAX_PER_SYNC", "50"))
 LABELS = [x.strip().upper() for x in os.environ.get("GMAIL_LABELS", "INBOX").split(",") if x.strip()]
+BATCH = 25   # messages fetched per Google request
 
 _lock = threading.Lock()
+_state = {"syncing": False, "done": 0, "todo": 0}
+
+
+def progress():
+    return dict(_state)
 
 
 def _decode(raw_b64):
@@ -30,8 +36,25 @@ def _list_ids(service, label):
     return [m["id"] for m in resp.get("messages", [])]
 
 
-def _analyse_message(service, message_id):
-    msg = service.users().messages().get(userId="me", id=message_id, format="raw").execute()
+def _fetch_raw(service, ids):
+    """Fetch many messages in ONE request. Returns ({id: message}, [failed ids])."""
+    got, failed = {}, []
+
+    def cb(request_id, response, exception):
+        if exception is not None:
+            failed.append(request_id)
+        else:
+            got[request_id] = response
+
+    batch = service.new_batch_http_request(callback=cb)
+    for mid in ids:
+        batch.add(service.users().messages().get(userId="me", id=mid, format="raw"),
+                  request_id=mid)
+    batch.execute()
+    return got, failed
+
+
+def _analyse_message(message_id, msg):
     labels = msg.get("labelIds", [])
     received = int(msg.get("internalDate", "0"))
     thread = msg.get("threadId", "")
@@ -53,6 +76,7 @@ def sync_once():
     """Fetch new mail, analyse it, store the verdicts."""
     if not _lock.acquire(blocking=False):
         return {"status": "busy"}
+    _state.update(syncing=True, done=0, todo=0)
     try:
         creds = gmail_auth.load_credentials()
         if creds is None:
@@ -61,15 +85,34 @@ def sync_once():
         if not store.get_meta("account_email"):
             store.set_meta("account_email", gmail_auth.account_email(service))
 
-        analysed = failed = 0
+        todo, seen = [], set()
         for label in LABELS:
             ids = _list_ids(service, label)
             known = store.known_ids(ids)
-            for mid in reversed([i for i in ids if i not in known]):   # oldest first
-                if _analyse_message(service, mid):
-                    analysed += 1
-                else:
-                    failed += 1
+            for mid in reversed(ids):                       # oldest first
+                if mid not in known and mid not in seen:
+                    seen.add(mid)
+                    todo.append(mid)
+        _state["todo"] = len(todo)
+
+        analysed = failed = 0
+        for i in range(0, len(todo), BATCH):
+            chunk = todo[i:i + BATCH]
+            got, bad = _fetch_raw(service, chunk)
+            for mid in bad:                                 # one retry, one at a time
+                try:
+                    got[mid] = service.users().messages().get(
+                        userId="me", id=mid, format="raw").execute()
+                except Exception:
+                    log.warning("Could not fetch %s, will retry next sync", mid)
+            for mid in chunk:
+                if mid in got:
+                    if _analyse_message(mid, got[mid]):
+                        analysed += 1
+                    else:
+                        failed += 1
+                _state["done"] += 1
+
         store.set_meta("last_sync_at", str(int(time.time())))
         store.set_meta("last_error", "")
         return {"status": "ok", "new": analysed, "errors": failed}
@@ -79,7 +122,17 @@ def sync_once():
                        f"Last sync failed ({type(exc).__name__}). It will retry automatically.")
         return {"status": "failed"}
     finally:
+        _state["syncing"] = False
         _lock.release()
+
+
+def start_background():
+    """Start a sync without making the page wait. Returns False if one is running."""
+    if _state["syncing"]:
+        return False
+    _state["syncing"] = True
+    threading.Thread(target=sync_once, daemon=True).start()
+    return True
 
 
 def disconnect_and_wipe():
